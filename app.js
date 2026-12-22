@@ -4,7 +4,7 @@
 const TABLES = ['clientes', 'productos', 'ventas', 'gastos'];
 const S = { clientes: [], productos: [], ventas: [], gastos: [] };
 let db, cfg = {}, syncing = false, syncError = '', installEvt = null;
-const st = { tab: 'inicio', month: '', ventasFiltro: 'todas', q: '' };
+const st = { tab: 'inicio', per: { tipo: 'dia', ref: '' }, ventasFiltro: 'todas', q: '', lim: 40 };
 
 const CATEGORIAS = ['Insumos', 'Empaque', 'Gas', 'Renta', 'Sueldos', 'Transporte', 'Equipo', 'Publicidad', 'Otros'];
 const METODOS = ['Efectivo', 'Transferencia', 'Tarjeta'];
@@ -12,12 +12,9 @@ const TIPOS = ['Persona', 'Tienda', 'Escuela', 'Evento', 'Otro'];
 const CONCEPTOS = ['Masa para brownie', 'Chocolate amargo', 'Chocolate semiamargo', 'Cacao en polvo', 'Aceite de coco', 'Aceite', 'Harina', 'Huevo', 'Leche en polvo', 'Leche líquida', 'Vainilla', 'Lecitina de soya', 'Splenda', 'Frascos 240 ml', 'Frascos 50 ml', 'Etiquetas', 'Aluminio', 'Guantes', 'Garrafón de agua', 'Gas', 'Renta', 'Sueldo'];
 const CAT_DE = { 'Frascos 240 ml': 'Empaque', 'Frascos 50 ml': 'Empaque', 'Etiquetas': 'Empaque', 'Aluminio': 'Empaque', 'Gas': 'Gas', 'Renta': 'Renta', 'Sueldo': 'Sueldos' };
 const PROVEEDORES = ['La concha', 'Costco', 'La alacena', 'Farmacia del ahorro', 'Envases mora', 'Sr postre'];
-const SEED = [
-  { id: 'p-brownie', nombre: 'Brownie clásico triple chocolate', precio: 0, costo: 7.81, orden: 1 },
-  { id: 'p-untable', nombre: 'Untable de chocolate 240 ml', precio: 0, costo: 47.95, orden: 2 },
-  { id: 'p-vaso', nombre: 'Vaso preparado fresa y bubulubu', precio: 0, costo: 0, orden: 3 },
-  { id: 'p-snackbar', nombre: 'Brownie Snack Bar (evento)', precio: 0, costo: 0, orden: 4 },
-];
+const SEED = [{ id: 'p-brownie', nombre: 'Brownie clásico', precio: 15, costo: 7.81, orden: 1 }];
+const PER = { dia: 'Día', semana: 'Semana', mes: 'Mes', anio: 'Año' };
+const PER_DE = { dia: 'del día', semana: 'de la semana', mes: 'del mes', anio: 'del año', rango: 'del periodo' };
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -33,7 +30,35 @@ const addDays = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); ret
 const dayLabel = s => { if (s === today()) return 'Hoy'; if (s === addDays(today(), -1)) return 'Ayer'; return parseD(s).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }); };
 const shortDate = s => parseD(s).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
 const monthLabel = m => { const s = parseD(m + '-01').toLocaleDateString('es-MX', { month: 'long', year: 'numeric' }); return s[0].toUpperCase() + s.slice(1); };
-const shiftMonth = (m, n) => { const d = parseD(m + '-01'); d.setMonth(d.getMonth() + n); return ymd(d).slice(0, 7); };
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const days = (a, b) => Math.round((parseD(b) - parseD(a)) / 864e5) + 1;
+
+/* ---------- periodo (día, semana, mes, año o rango) ---------- */
+function rango() {
+  const p = st.per, r = p.ref;
+  if (p.tipo === 'dia') return [r, r];
+  if (p.tipo === 'semana') { const a = addDays(r, -((parseD(r).getDay() + 6) % 7)); return [a, addDays(a, 6)]; }
+  if (p.tipo === 'mes') { const d = parseD(r); return [ymd(new Date(d.getFullYear(), d.getMonth(), 1)), ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0))]; }
+  if (p.tipo === 'anio') return [r.slice(0, 4) + '-01-01', r.slice(0, 4) + '-12-31'];
+  return [p.desde, p.hasta];
+}
+function moverPeriodo(n) {
+  const p = st.per;
+  if (p.tipo === 'dia') p.ref = addDays(p.ref, n);
+  else if (p.tipo === 'semana') p.ref = addDays(p.ref, 7 * n);
+  else if (p.tipo === 'mes') { const d = parseD(p.ref); p.ref = ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); }
+  else if (p.tipo === 'anio') p.ref = (Number(p.ref.slice(0, 4)) + n) + '-01-01';
+  else { const l = days(p.desde, p.hasta); p.desde = addDays(p.desde, n * l); p.hasta = addDays(p.hasta, n * l); }
+}
+function etiquetaPeriodo() {
+  const [a, b] = rango(), t = st.per.tipo, y = today().slice(0, 4);
+  if (t === 'dia') { const l = dayLabel(a); return l === 'Hoy' || l === 'Ayer' ? `${l}, ${shortDate(a)}` : cap(parseD(a).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', year: a.slice(0, 4) === y ? undefined : 'numeric' })); }
+  if (t === 'mes') return monthLabel(a.slice(0, 7));
+  if (t === 'anio') return a.slice(0, 4);
+  const f = s => parseD(s).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: s.slice(0, 4) === y ? undefined : 'numeric' });
+  return a === b ? f(a) : `${f(a)} – ${f(b)}`;
+}
+const enPeriodo = arr => { const [a, b] = rango(); return arr.filter(x => x.fecha >= a && x.fecha <= b); };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const live = t => S[t].filter(r => !r.deleted);
 const find = (t, id) => S[t].find(r => r.id === id);
@@ -128,79 +153,100 @@ function pill() {
 function render() {
   const navTab = st.tab === 'productos' ? 'mas' : st.tab;
   document.querySelectorAll('.tabs button').forEach(b => b.dataset.tab === navTab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  const fab = $('#fab'), lbl = { inicio: 'Venta', ventas: 'Venta', clientes: 'Cliente', gastos: 'Gasto', productos: 'Producto' }[st.tab];
+  const fab = $('#fab'), lbl = { ventas: 'Venta', clientes: 'Cliente', gastos: 'Gasto', productos: 'Producto' }[st.tab];
   fab.hidden = !lbl; $('#fabLabel').textContent = lbl || '';
+  $('#dual').hidden = st.tab !== 'inicio';
   const v = $('#view');
   v.innerHTML = { inicio: vInicio, ventas: vVentas, clientes: vClientes, gastos: vGastos, mas: vMas, productos: vProductos }[st.tab]();
   if (st.tab === 'clientes') listClientes();
   pill();
 }
 
-const monthNav = () => `<div class="monthnav"><button data-act="mes" data-n="-1" aria-label="Mes anterior">‹</button><b>${esc(monthLabel(st.month))}</b><button data-act="mes" data-n="1" aria-label="Mes siguiente">›</button></div>`;
-const ventasMes = () => live('ventas').filter(v => String(v.fecha).startsWith(st.month));
-const gastosMes = () => live('gastos').filter(g => String(g.fecha).startsWith(st.month));
-
-function vInicio() {
-  const vs = ventasMes(), gs = gastosMes();
-  const ingresos = sum(vs, v => v.total), gastos = sum(gs, g => g.monto), porCobrar = sum(pendiente(), v => v.total);
-  const ganancia = ingresos - gastos;
-  // ventas por producto
-  const porProd = {};
-  vs.forEach(v => (v.items || []).forEach(i => { const k = i.nombre; porProd[k] = porProd[k] || { q: 0, t: 0 }; porProd[k].q += num(i.qty); porProd[k].t += num(i.qty) * num(i.precio); }));
-  const prods = Object.entries(porProd).sort((a, b) => b[1].t - a[1].t);
-  const maxP = Math.max(1, ...prods.map(p => p[1].t));
-  // por día
-  const d0 = parseD(st.month + '-01'), nd = new Date(d0.getFullYear(), d0.getMonth() + 1, 0).getDate();
-  const perDay = Array.from({ length: nd }, (_, i) => sum(vs.filter(v => v.fecha === `${st.month}-${pad(i + 1)}`), v => v.total));
-  const maxD = Math.max(1, ...perDay), hoy = today();
-  const deben = pendiente().sort((a, b) => String(a.vence || '').localeCompare(String(b.vence || '')));
-  const sinPrecio = live('productos').some(p => p.activo !== false && !num(p.precio));
-  const hoyTotal = sum(live('ventas').filter(v => v.fecha === hoy), v => v.total);
-
-  return `<section class="hero">${monthNav()}
-    <div class="lbl">Ganancia del mes</div>
-    <div class="big">${money(ganancia)}</div>
-    <div class="lbl">Hoy llevas ${money(hoyTotal)} en ventas</div>
-    <div class="kpis">
-      <div class="kpi"><span>Ventas</span><b>${money(ingresos)}</b></div>
-      <div class="kpi"><span>Gastos</span><b>${money(gastos)}</b></div>
-      <div class="kpi ${porCobrar ? 'warn' : ''}"><span>Por cobrar</span><b>${money(porCobrar)}</b></div>
-    </div></section>
-    ${sinPrecio ? `<div class="notice"><span>Ponle precio a tus productos para que las ventas se llenen solas.</span><button class="btn sm" data-act="tab" data-tab="productos">Poner precios</button></div>` : ''}
-    ${installEvt ? `<div class="notice" style="background:var(--card)"><span>Instala la app en tu celular para usarla sin internet.</span><button class="btn sm" data-act="install">Instalar</button></div>` : ''}
-    <h2>Ventas por día</h2>
-    <div class="card"><div class="days">${perDay.map((t, i) => `<div class="${t ? '' : 'z'} ${`${st.month}-${pad(i + 1)}` === hoy ? 'today' : ''}" style="height:${t ? Math.max(4, t / maxD * 100) : 2}%" title="${i + 1}: ${esc(money(t))}"></div>`).join('')}</div>
-    <div class="daysx"><span>1</span><span>${Math.ceil(nd / 2)}</span><span>${nd}</span></div></div>
-    <h2>Lo que más vendes</h2>
-    ${prods.length ? `<div class="card bars">${prods.map(([n, p]) => `<div class="bar"><div class="lab"><span>${esc(n)} · ${p.q} pz</span><b>${money(p.t)}</b></div><div class="tr"><i style="width:${p.t / maxP * 100}%"></i></div></div>`).join('')}</div>`
-      : `<div class="card empty"><b>Aún no hay ventas este mes</b>Toca “Venta” para registrar la primera.</div>`}
-    <h2>Quién te debe</h2>
-    ${deben.length ? `<div class="list">${deben.map(ventaItem).join('')}</div>` : `<div class="card empty"><b>Nadie te debe</b>Las ventas que marques como pendientes aparecerán aquí.</div>`}`;
+const calIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
+function periodNav() {
+  const t = st.per.tipo, [, b] = rango();
+  return `<div class="pertabs">${Object.keys(PER).map(k => `<button type="button" data-act="per" data-t="${k}" aria-pressed="${t === k}">${PER[k]}</button>`).join('')}
+    <button type="button" data-act="rango" aria-pressed="${t === 'rango'}" aria-label="Elegir fechas">${calIcon}</button></div>
+    <div class="monthnav"><button type="button" data-act="mover" data-n="-1" aria-label="Periodo anterior">‹</button><b>${esc(etiquetaPeriodo())}</b><button type="button" data-act="mover" data-n="1" aria-label="Periodo siguiente" ${b >= today() ? 'disabled' : ''}>›</button></div>`;
 }
+
+const icV = '<span class="ic v" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2"/><circle cx="12" cy="12" r="2.4"/></svg></span>';
+const icG = '<span class="ic g" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M17 7 7 17M7 9v8h8"/></svg></span>';
 
 function ventaItem(v) {
   const vencida = !v.pagado && v.vence && v.vence < today();
-  const det = (v.items || []).map(i => `${i.qty}× ${i.nombre}`).join(', ');
-  return `<button class="item" data-act="venta" data-id="${esc(v.id)}">
-    <span class="grow"><span class="t">${esc(clienteNombre(v))}</span><span class="s">${esc(det)}</span>
-    ${v.pagado ? '' : `<span class="s"><span class="badge">${vencida ? 'Vencida' : 'Debe'}</span> ${v.vence ? 'paga el ' + esc(shortDate(v.vence)) : ''}</span>`}</span>
-    <span class="amt">${money(v.total)}<small>${esc(v.pagado ? v.metodo || '' : shortDate(v.fecha))}</small></span></button>`;
+  const det = (v.items || []).map(i => `${i.qty} ${i.nombre}`).join(', ');
+  return `<button class="item" data-act="venta" data-id="${esc(v.id)}">${icV}
+    <span class="grow"><span class="t">${esc(det || 'Venta')}</span><span class="s">${esc(clienteNombre(v))}${v.pagado && v.metodo ? ' · ' + esc(v.metodo) : ''}</span></span>
+    <span class="amt">${money(v.total)}<small class="${v.pagado ? 'okt' : 'redt'}">${v.pagado ? 'Pagada' : (vencida ? 'Vencida' : 'Debe') + (v.vence ? ' · ' + esc(shortDate(v.vence)) : '')}</small></span></button>`;
+}
+function gastoItem(g) {
+  return `<button class="item" data-act="gasto" data-id="${esc(g.id)}">${icG}
+    <span class="grow"><span class="t">${esc(g.concepto)}</span><span class="s">${esc([g.categoria, g.proveedor].filter(Boolean).join(' · '))}</span></span>
+    <span class="amt redt">−${money(g.monto)}<small>${esc(g.metodo || '')}</small></span></button>`;
+}
+const movItem = r => r.concepto !== undefined ? gastoItem(r) : ventaItem(r);
+const neto = r => r.concepto !== undefined ? -num(r.monto) : num(r.total);
+
+// lista agrupada por día; muestra hasta `lim` registros
+function grouped(arr, lim = Infinity) {
+  const g = {}, list = arr.slice().sort((a, b) => String(b.fecha).localeCompare(a.fecha) || b.updatedAt - a.updatedAt).slice(0, lim);
+  list.forEach(x => { (g[x.fecha] = g[x.fecha] || []).push(x); });
+  const all = {}; arr.forEach(x => { all[x.fecha] = (all[x.fecha] || 0) + neto(x); });
+  return Object.keys(g).sort().reverse().map(d => `<div class="day spread"><span>${esc(dayLabel(d))}</span><span>${money(all[d])}</span></div><div class="list">${g[d].map(movItem).join('')}</div>`).join('')
+    + (arr.length > lim ? `<button class="btn ghost wide" style="margin-top:14px" data-act="mas-items">Ver más (${arr.length - lim})</button>` : '');
 }
 
-function grouped(arr, itemFn) {
-  const g = {};
-  arr.forEach(x => { (g[x.fecha] = g[x.fecha] || []).push(x); });
-  return Object.keys(g).sort().reverse().map(d => `<div class="day spread"><span>${esc(dayLabel(d))}</span><span>${money(sum(g[d], x => x.total ?? x.monto))}</span></div><div class="list">${g[d].sort((a, b) => b.updatedAt - a.updatedAt).map(itemFn).join('')}</div>`).join('');
+// gráfica de ventas: por día, o por mes si el periodo es largo
+function chartVentas(vs) {
+  const [a, b] = rango(), n = days(a, b);
+  if (n < 2) return '';
+  let cols;
+  if (n <= 62) cols = Array.from({ length: n }, (_, i) => { const d = addDays(a, i); return { k: d, l: String(parseD(d).getDate()), t: sum(vs.filter(v => v.fecha === d), v => v.total), hoy: d === today() }; });
+  else {
+    cols = []; for (let m = a.slice(0, 7); m <= b.slice(0, 7); m = ymd(new Date(parseD(m + '-01').getFullYear(), parseD(m + '-01').getMonth() + 1, 1)).slice(0, 7))
+      cols.push({ k: m, l: cap(parseD(m + '-01').toLocaleDateString('es-MX', { month: 'short' }).replace('.', '')), t: sum(vs.filter(v => v.fecha.startsWith(m)), v => v.total), hoy: m === today().slice(0, 7) });
+  }
+  const max = Math.max(1, ...cols.map(c => c.t)), mid = cols[Math.floor((cols.length - 1) / 2)];
+  return `<h2>Ventas ${n <= 62 ? 'por día' : 'por mes'}</h2><div class="card"><div class="days">${cols.map(c => `<div class="${c.t ? '' : 'z'} ${c.hoy ? 'today' : ''}" style="height:${c.t ? Math.max(4, c.t / max * 100) : 2}%" title="${esc(c.l)}: ${esc(money(c.t))}"></div>`).join('')}</div>
+    <div class="daysx"><span>${esc(cols[0].l)}</span><span>${esc(mid.l)}</span><span>${esc(cols[cols.length - 1].l)}</span></div></div>`;
+}
+
+function vInicio() {
+  const vs = enPeriodo(live('ventas')), gs = enPeriodo(live('gastos'));
+  const ingresos = sum(vs, v => v.total), gastos = sum(gs, g => g.monto), porCobrar = sum(pendiente(), v => v.total);
+  const balance = ingresos - gastos, movs = [...vs, ...gs];
+  const porProd = {};
+  vs.forEach(v => (v.items || []).forEach(i => { const k = i.nombre; porProd[k] = porProd[k] || { q: 0, t: 0 }; porProd[k].q += num(i.qty); porProd[k].t += num(i.qty) * num(i.precio); }));
+  const prods = Object.entries(porProd).sort((a, b) => b[1].t - a[1].t), maxP = Math.max(1, ...prods.map(p => p[1].t));
+  const deben = pendiente().sort((a, b) => String(a.vence || '').localeCompare(String(b.vence || '')));
+  const sinPrecio = live('productos').some(p => p.activo !== false && !num(p.precio));
+
+  return `<section class="hero">${periodNav()}
+    <div class="lbl">Balance ${PER_DE[st.per.tipo]}</div>
+    <div class="big ${balance < 0 ? 'neg' : ''}">${money(balance)}</div>
+    <div class="kpis">
+      <button class="kpi" data-act="tab" data-tab="ventas"><span>↗ Ingresos</span><b>${money(ingresos)}</b></button>
+      <button class="kpi" data-act="tab" data-tab="gastos"><span>↙ Egresos</span><b>${money(gastos)}</b></button>
+      <button class="kpi ${porCobrar ? 'warn' : ''}" data-act="cobrar-lista"><span>Por cobrar</span><b>${money(porCobrar)}</b></button>
+    </div></section>
+    ${sinPrecio ? `<div class="notice"><span>Ponle precio a tus productos para que las ventas se llenen solas.</span><button class="btn sm" data-act="tab" data-tab="productos">Poner precios</button></div>` : ''}
+    ${installEvt ? `<div class="notice" style="background:var(--card)"><span>Instala la app en tu celular para usarla sin internet.</span><button class="btn sm" data-act="install">Instalar</button></div>` : ''}
+    <h2>Movimientos ${PER_DE[st.per.tipo]} <span class="muted" style="font:500 15px Inter,sans-serif">· ${movs.length}</span></h2>
+    ${movs.length ? grouped(movs, st.lim) : `<div class="card empty"><b>Sin movimientos</b>Registra una venta o un gasto con los botones de abajo.</div>`}
+    ${prods.length ? `<h2>Lo que más vendes</h2><div class="card bars">${prods.map(([n, p]) => `<div class="bar"><div class="lab"><span>${esc(n)} · ${p.q} pz</span><b>${money(p.t)}</b></div><div class="tr"><i style="width:${p.t / maxP * 100}%"></i></div></div>`).join('')}</div>` : ''}
+    ${vs.length ? chartVentas(vs) : ''}
+    ${deben.length ? `<h2>Quién te debe</h2><div class="list">${deben.map(ventaItem).join('')}</div>` : ''}`;
 }
 
 function vVentas() {
   const f = st.ventasFiltro;
-  let vs = f === 'cobrar' ? pendiente() : ventasMes();
-  return `<section class="hero">${f === 'cobrar' ? '<div class="monthnav"><b>Todas las fechas</b></div>' : monthNav()}
+  const vs = f === 'cobrar' ? pendiente() : enPeriodo(live('ventas'));
+  return `<section class="hero">${f === 'cobrar' ? '<div class="monthnav" style="padding-top:10px"><b>Todas las fechas</b></div>' : periodNav()}
     <div class="lbl">${f === 'cobrar' ? 'Te deben' : 'Vendiste'}</div><div class="big">${money(sum(vs, v => v.total))}</div>
     <div class="lbl">${vs.length} ${vs.length === 1 ? 'venta' : 'ventas'}</div></section>
-    <div class="chips"><button class="chip" data-act="vf" data-f="todas" aria-pressed="${f === 'todas'}">Del mes</button><button class="chip" data-act="vf" data-f="cobrar" aria-pressed="${f === 'cobrar'}">Por cobrar (${pendiente().length})</button></div>
-    ${vs.length ? grouped(vs, ventaItem) : `<div class="empty"><b>${f === 'cobrar' ? 'Nadie te debe' : 'Sin ventas este mes'}</b>${f === 'cobrar' ? '¡Todo cobrado!' : 'Toca “Venta” para agregar una.'}</div>`}`;
+    <div class="chips"><button class="chip" data-act="vf" data-f="todas" aria-pressed="${f === 'todas'}">Todas</button><button class="chip" data-act="vf" data-f="cobrar" aria-pressed="${f === 'cobrar'}">Por cobrar (${pendiente().length})</button></div>
+    ${vs.length ? grouped(vs, st.lim) : `<div class="empty"><b>${f === 'cobrar' ? 'Nadie te debe' : 'Sin ventas en este periodo'}</b>${f === 'cobrar' ? '¡Todo cobrado!' : 'Toca “Venta” para agregar una.'}</div>`}`;
 }
 
 function statsCliente(id) {
@@ -226,14 +272,14 @@ function listClientes() {
 }
 
 function vGastos() {
-  const gs = gastosMes(), total = sum(gs, g => g.monto);
+  const gs = enPeriodo(live('gastos')), total = sum(gs, g => g.monto);
   const cat = {}; gs.forEach(g => { cat[g.categoria || 'Otros'] = (cat[g.categoria || 'Otros'] || 0) + num(g.monto); });
   const cats = Object.entries(cat).sort((a, b) => b[1] - a[1]), max = Math.max(1, ...cats.map(c => c[1]));
-  return `<section class="hero">${monthNav()}<div class="lbl">Gastaste</div><div class="big">${money(total)}</div>
+  return `<section class="hero">${periodNav()}<div class="lbl">Gastaste</div><div class="big">${money(total)}</div>
     <div class="lbl">${gs.length} ${gs.length === 1 ? 'gasto' : 'gastos'}</div></section>
     ${cats.length ? `<h2>Por categoría</h2><div class="card bars">${cats.map(([n, t]) => `<div class="bar"><div class="lab"><span>${esc(n)}</span><b>${money(t)}</b></div><div class="tr"><i style="width:${t / max * 100}%"></i></div></div>`).join('')}</div>` : ''}
-    ${gs.length ? `<h2>Movimientos</h2>` + grouped(gs, g => `<button class="item" data-act="gasto" data-id="${esc(g.id)}"><span class="grow"><span class="t">${esc(g.concepto)}</span><span class="s">${esc([g.categoria, g.proveedor].filter(Boolean).join(' · '))}</span></span><span class="amt">${money(g.monto)}</span></button>`)
-      : `<div class="empty"><b>Sin gastos este mes</b>Toca “Gasto” para registrar insumos, gas, renta…</div>`}`;
+    ${gs.length ? `<h2>Movimientos</h2>` + grouped(gs, st.lim)
+      : `<div class="empty"><b>Sin gastos en este periodo</b>Toca “Gasto” para registrar insumos, gas, renta…</div>`}`;
 }
 
 function vProductos() {
@@ -285,22 +331,29 @@ function ask(text, yes = 'Eliminar') {
   });
 }
 
-function saleForm(v = {}, preCliente = '') {
+const penIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg>';
+
+// draft: estado del formulario guardado al ir a crear/editar un producto y volver
+function saleForm(v = {}, preCliente = '', draft = null) {
   const edit = !!v.id;
-  const d = { fecha: v.fecha || today(), clienteId: v.clienteId || preCliente || '', metodo: v.metodo || 'Efectivo', pagado: v.pagado ?? true, vence: v.vence || addDays(today(), 7), notas: v.notas || '' };
-  const prev = new Map((v.items || []).map(i => [i.productoId, i]));
-  const rows = live('productos').filter(p => p.activo !== false).sort(byOrden).map(p => ({ productoId: p.id, nombre: p.nombre, precio: prev.get(p.id)?.precio ?? num(p.precio), qty: num(prev.get(p.id)?.qty) }));
-  prev.forEach((i, id) => { if (!rows.find(r => r.productoId === id)) rows.push({ ...i, qty: num(i.qty), precio: num(i.precio), free: id.startsWith('otro') }); });
-  if (!rows.some(r => r.free)) rows.push({ productoId: 'otro-' + uid().slice(0, 8), nombre: '', precio: 0, qty: 0, free: true });
+  const d = draft?.d || { fecha: v.fecha || today(), clienteId: v.clienteId || preCliente || '', nuevoNombre: '', metodo: v.metodo || 'Efectivo', pagado: v.pagado ?? true, vence: v.vence || addDays(today(), 7), notas: v.notas || '' };
+  const keep = new Map((draft?.rows || (v.items || []).map(i => ({ ...i, qty: num(i.qty), precio: num(i.precio) }))).map(r => [r.productoId, r]));
+  const rows = live('productos').filter(p => p.activo !== false).sort(byOrden).map(p => {
+    const k = keep.get(p.id);
+    return { productoId: p.id, nombre: p.nombre, precio: k && k.precio !== undefined ? k.precio : num(p.precio), qty: k ? num(k.qty) : 0 };
+  });
+  keep.forEach((r, id) => { if (!rows.find(x => x.productoId === id) && r.qty > 0) rows.push({ ...r, ext: true }); });
   const cs = live('clientes').sort((a, b) => a.nombre.localeCompare(b.nombre));
 
   openSheet(edit ? 'Editar venta' : 'Nueva venta', `<form id="f">
-    <label class="f">Cliente<select id="vc"><option value="">Mostrador / sin nombre</option><option value="__new">+ Cliente nuevo…</option>${cs.map(c => `<option value="${esc(c.id)}" ${c.id === d.clienteId ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select></label>
-    <label class="f" id="vcnL" hidden>Nombre del cliente nuevo<input id="vcn" autocomplete="off"></label>
-    <div class="lines" id="lines">${rows.map((r, i) => `<div class="line ${r.qty ? 'on' : ''}" data-i="${i}"><div style="flex:1">
-      ${r.free ? `<input class="free" data-k="nombre" placeholder="Otro producto" value="${esc(r.nombre)}">` : `<span class="nm">${esc(r.nombre)}</span>`}
+    <label class="f">Cliente<select id="vc"><option value="">Mostrador / sin nombre</option><option value="__new" ${d.clienteId === '__new' ? 'selected' : ''}>+ Cliente nuevo…</option>${cs.map(c => `<option value="${esc(c.id)}" ${c.id === d.clienteId ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select></label>
+    <label class="f" id="vcnL" ${d.clienteId === '__new' ? '' : 'hidden'}>Nombre del cliente nuevo<input id="vcn" autocomplete="off" value="${esc(d.nuevoNombre)}"></label>
+    <div class="spread" style="margin-top:16px"><b style="font-size:14px">Productos</b><button type="button" class="link" id="addp" style="padding:4px 0">+ Nuevo producto</button></div>
+    <div class="lines" id="lines">${rows.length ? rows.map((r, i) => `<div class="line ${r.qty ? 'on' : ''}" data-i="${i}"><div style="flex:1">
+      <span class="nm">${esc(r.nombre)}${r.ext ? '' : ` <button type="button" class="ed" data-edit="${esc(r.productoId)}" aria-label="Editar ${esc(r.nombre)}">${penIcon}</button>`}</span>
       <label class="pr">$<input type="number" inputmode="decimal" min="0" step="any" data-k="precio" value="${r.precio || ''}" placeholder="precio"> c/u</label></div>
-      <div class="step"><button type="button" data-d="-1" aria-label="Quitar uno">−</button><output>${r.qty}</output><button type="button" data-d="1" aria-label="Agregar uno">+</button></div></div>`).join('')}</div>
+      <div class="step"><button type="button" data-d="-1" aria-label="Quitar uno">−</button><input class="qty" type="number" inputmode="numeric" min="0" step="1" data-k="qty" value="${r.qty || ''}" placeholder="0" aria-label="Cantidad de ${esc(r.nombre)}"><button type="button" data-d="1" aria-label="Agregar uno">+</button></div></div>`).join('')
+      : '<p class="muted" style="margin:4px 0">No tienes productos. Toca “+ Nuevo producto”.</p>'}</div>
     <div class="total"><span>Total</span><b id="tot">$0</b></div>
     <label class="f">¿Ya te pagó?</label>${seg('pag', ['Pagado', 'Pendiente'], d.pagado ? 'Pagado' : 'Pendiente')}
     <div id="metL"><label class="f">Forma de pago</label>${seg('met', METODOS, d.metodo)}</div>
@@ -308,41 +361,58 @@ function saleForm(v = {}, preCliente = '') {
     <div class="two"><label class="f">Fecha de venta<input id="vf" type="date" value="${esc(d.fecha)}" required></label><span></span></div>
     <label class="f">Notas<textarea id="vn" placeholder="Ej. entregar el viernes">${esc(d.notas)}</textarea></label>
     <div class="actions">${edit ? '<button type="button" class="btn ghost" id="del">Eliminar</button>' : ''}<button class="btn" type="submit">${edit ? 'Guardar cambios' : 'Guardar venta'}</button></div></form>`, root => {
-    const tot = () => { root.querySelector('#tot').textContent = money(sum(rows, r => r.qty * r.precio)); };
-    const showPag = () => { root.querySelector('#venL').hidden = d.pagado; root.querySelector('#metL').hidden = !d.pagado; };
+    const q = s => root.querySelector(s);
+    const tot = () => { q('#tot').textContent = money(sum(rows, r => r.qty * r.precio)); };
+    const showPag = () => { q('#venL').hidden = d.pagado; q('#metL').hidden = !d.pagado; };
+    const snapshot = () => ({ d: { ...d, clienteId: q('#vc').value, nuevoNombre: q('#vcn').value, fecha: q('#vf').value, vence: q('#vven').value, notas: q('#vn').value }, rows: rows.map(r => ({ ...r })) });
     showPag(); tot();
-    root.querySelector('#lines').addEventListener('click', e => {
+    q('#lines').addEventListener('click', e => {
+      const ed = e.target.closest('[data-edit]');
+      if (ed) {
+        const s = snapshot();
+        return productForm(find('productos', ed.dataset.edit), p => {
+          if (p) s.rows = s.rows.map(r => r.productoId === p.id ? { ...r, precio: undefined } : r);
+          saleForm(v, preCliente, s);
+        });
+      }
       const b = e.target.closest('[data-d]'); if (!b) return;
       const el = b.closest('.line'), r = rows[el.dataset.i];
       r.qty = Math.max(0, r.qty + Number(b.dataset.d));
-      el.querySelector('output').textContent = r.qty; el.classList.toggle('on', r.qty > 0); tot();
+      el.querySelector('.qty').value = r.qty || ''; el.classList.toggle('on', r.qty > 0); tot();
     });
-    root.querySelector('#lines').addEventListener('input', e => {
+    q('#lines').addEventListener('input', e => {
       const k = e.target.dataset.k; if (!k) return;
-      const r = rows[e.target.closest('.line').dataset.i];
-      r[k] = k === 'precio' ? num(e.target.value) : e.target.value; tot();
+      const el = e.target.closest('.line'), r = rows[el.dataset.i];
+      if (k === 'qty') { r.qty = Math.max(0, Math.floor(num(e.target.value))); el.classList.toggle('on', r.qty > 0); }
+      else r.precio = num(e.target.value);
+      tot();
     });
-    root.querySelector('#vc').addEventListener('change', e => { root.querySelector('#vcnL').hidden = e.target.value !== '__new'; if (e.target.value === '__new') root.querySelector('#vcn').focus(); });
+    q('#lines').addEventListener('focusin', e => { if (e.target.classList.contains('qty')) e.target.select(); });
+    q('#addp').addEventListener('click', () => {
+      const s = snapshot();
+      productForm({}, p => { if (p) s.rows.push({ productoId: p.id, nombre: p.nombre, qty: 1 }); saleForm(v, preCliente, s); });
+    });
+    q('#vc').addEventListener('change', e => { q('#vcnL').hidden = e.target.value !== '__new'; if (e.target.value === '__new') q('#vcn').focus(); });
     bindSeg(root, 'pag', x => { d.pagado = x === 'Pagado'; showPag(); });
     bindSeg(root, 'met', x => { d.metodo = x; });
-    root.querySelector('#del')?.addEventListener('click', async () => { if (await ask('¿Eliminar esta venta?')) { closeSheet(); remove('ventas', v, 'Venta'); } });
-    root.querySelector('#f').addEventListener('submit', async e => {
+    q('#del')?.addEventListener('click', async () => { if (await ask('¿Eliminar esta venta?')) { closeSheet(); remove('ventas', v, 'Venta'); } });
+    q('#f').addEventListener('submit', async e => {
       e.preventDefault();
-      const items = rows.filter(r => r.qty > 0).map(r => ({ productoId: r.productoId, nombre: r.free ? (r.nombre.trim() || 'Otro') : r.nombre, qty: r.qty, precio: r.precio }));
-      if (!items.length) return toast('Agrega al menos un producto con +');
-      let clienteId = root.querySelector('#vc').value, clienteNom = '';
+      const items = rows.filter(r => r.qty > 0).map(r => ({ productoId: r.productoId, nombre: r.nombre, qty: r.qty, precio: r.precio }));
+      if (!items.length) return toast('Pon cuántos se vendieron');
+      let clienteId = q('#vc').value, clienteNom = '';
+      if (!d.pagado && !clienteId) return toast('Para dejarla pendiente elige quién te debe');
       if (clienteId === '__new') {
-        const nombre = root.querySelector('#vcn').value.trim();
+        const nombre = q('#vcn').value.trim();
         if (!nombre) return toast('Escribe el nombre del cliente');
         const c = await save('clientes', { id: uid(), nombre, telefono: '', tipo: 'Persona', direccion: '', notas: '' });
         clienteId = c.id;
       }
       if (clienteId) clienteNom = find('clientes', clienteId)?.nombre || '';
       const total = sum(items, i => i.qty * i.precio);
-      if (!d.pagado && !clienteId) return toast('Para dejarla pendiente elige quién te debe');
-      const fecha = root.querySelector('#vf').value || today();
+      const fecha = q('#vf').value || today();
       await save('ventas', { ...v, id: v.id || uid(), fecha, clienteId, clienteNombre: clienteNom, items, detalle: items.map(i => `${i.qty}x ${i.nombre}`).join(', '), total,
-        metodo: d.pagado ? d.metodo : '', pagado: d.pagado, pagadoFecha: d.pagado ? (v.pagado ? v.pagadoFecha || fecha : today()) : '', vence: d.pagado ? '' : root.querySelector('#vven').value, notas: root.querySelector('#vn').value.trim() });
+        metodo: d.pagado ? d.metodo : '', pagado: d.pagado, pagadoFecha: d.pagado ? (v.pagado ? v.pagadoFecha || fecha : today()) : '', vence: d.pagado ? '' : q('#vven').value, notas: q('#vn').value.trim() });
       closeSheet(); toast(edit ? 'Venta actualizada' : `Venta guardada · ${money(total)}`);
     });
   });
@@ -438,26 +508,32 @@ function gastoForm(g = {}) {
   });
 }
 
-function productForm(p = {}) {
+// onDone(producto | null): si viene de una venta, regresa a ella en vez de cerrar
+function productForm(p = {}, onDone = null) {
   const edit = !!p.id;
   openSheet(edit ? 'Editar producto' : 'Nuevo producto', `<form id="f">
-    <label class="f">Nombre<input id="pn" required value="${esc(p.nombre)}"></label>
+    ${onDone ? '<button type="button" class="link" id="back" style="margin:-8px 0 0">‹ Volver a la venta</button>' : ''}
+    <label class="f">Nombre<input id="pn" required value="${esc(p.nombre)}" autocomplete="off" placeholder="Ej. Brownie con nuez"></label>
     <div class="two"><label class="f">Precio de venta<input id="pp" type="number" inputmode="decimal" min="0" step="any" value="${num(p.precio) || ''}" placeholder="$"></label>
-    <label class="f">Costo por pieza<input id="pc" type="number" inputmode="decimal" min="0" step="any" value="${num(p.costo) || ''}" placeholder="$"></label></div>
+    <label class="f">Costo por pieza<input id="pc" type="number" inputmode="decimal" min="0" step="any" value="${num(p.costo) || ''}" placeholder="Opcional"></label></div>
     <p class="muted" id="pm" style="margin:8px 0 0"></p>
     <label class="f">¿Mostrar al vender?</label>${seg('act', ['Sí', 'No'], p.activo === false ? 'No' : 'Sí')}
     <div class="actions">${edit ? '<button type="button" class="btn ghost" id="del">Eliminar</button>' : ''}<button class="btn" type="submit">Guardar</button></div></form>`, root => {
     const q = s => root.querySelector(s);
+    const done = r => onDone ? onDone(r) : closeSheet();
     let activo = p.activo !== false;
     bindSeg(root, 'act', x => { activo = x === 'Sí'; });
-    const mg = () => { const pr = num(q('#pp').value), co = num(q('#pc').value); q('#pm').textContent = pr ? `Ganas ${money(pr - co)} por pieza (${Math.round((pr - co) / pr * 100)}%)` : ''; };
+    const mg = () => { const pr = num(q('#pp').value), co = num(q('#pc').value); q('#pm').textContent = pr && co ? `Ganas ${money(pr - co)} por pieza (${Math.round((pr - co) / pr * 100)}%)` : ''; };
     q('#pp').addEventListener('input', mg); q('#pc').addEventListener('input', mg); mg();
-    q('#del')?.addEventListener('click', async () => { if (await ask(`¿Eliminar ${p.nombre}? Las ventas pasadas se conservan.`)) { closeSheet(); remove('productos', p, 'Producto'); } });
+    q('#back')?.addEventListener('click', () => done(null));
+    q('#del')?.addEventListener('click', async () => { if (await ask(`¿Eliminar ${p.nombre}? Las ventas pasadas se conservan.`)) { await remove('productos', p, 'Producto'); done(null); } });
     q('#f').addEventListener('submit', async e => {
       e.preventDefault();
-      await save('productos', { ...p, id: p.id || uid(), nombre: q('#pn').value.trim(), precio: num(q('#pp').value), costo: num(q('#pc').value), activo, orden: p.orden || 50 });
-      closeSheet(); toast('Producto guardado');
+      const orden = p.orden || Math.max(0, ...live('productos').map(x => x.orden || 0)) + 1;
+      const r = await save('productos', { ...p, id: p.id || uid(), nombre: q('#pn').value.trim(), precio: num(q('#pp').value), costo: num(q('#pc').value), activo, orden });
+      toast('Producto guardado'); done(r);
     });
+    if (!edit) setTimeout(() => q('#pn').focus(), 50);
   });
 }
 
@@ -492,11 +568,32 @@ function toast(msg, btn, fn) {
   t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), btn ? 6000 : 2600);
 }
 
+function rangoForm() {
+  const [a, b] = rango();
+  openSheet('Elegir fechas', `<form id="f"><div class="two"><label class="f">Desde<input id="rd" type="date" value="${a}" required></label><label class="f">Hasta<input id="rh" type="date" value="${b > today() ? today() : b}" required></label></div>
+    <div class="chips">${[['Últimos 7 días', 6], ['Últimos 30 días', 29], ['Últimos 90 días', 89]].map(([l, n]) => `<button type="button" class="chip" data-n="${n}">${l}</button>`).join('')}</div>
+    <div class="actions"><button class="btn" type="submit">Ver este periodo</button></div></form>`, root => {
+    const q = s => root.querySelector(s);
+    root.querySelectorAll('[data-n]').forEach(c => c.addEventListener('click', () => { q('#rh').value = today(); q('#rd').value = addDays(today(), -Number(c.dataset.n)); }));
+    q('#f').addEventListener('submit', e => {
+      e.preventDefault();
+      let d = q('#rd').value, h = q('#rh').value; if (d > h) [d, h] = [h, d];
+      st.per = { tipo: 'rango', ref: h, desde: d, hasta: h }; st.lim = 40; closeSheet(); render();
+    });
+  });
+}
+
 /* ---------- eventos ---------- */
 const ACT = {
-  tab: b => { st.tab = b.dataset.tab; render(); scrollTo(0, 0); },
-  mes: b => { st.month = shiftMonth(st.month, Number(b.dataset.n)); render(); },
-  vf: b => { st.ventasFiltro = b.dataset.f; render(); },
+  tab: b => { st.tab = b.dataset.tab; st.lim = 40; render(); scrollTo(0, 0); },
+  per: b => { st.per = { tipo: b.dataset.t, ref: st.per.tipo === 'rango' ? st.per.hasta : st.per.ref }; if (st.per.ref > today()) st.per.ref = today(); cfg.per = b.dataset.t; saveCfg(); st.lim = 40; render(); },
+  mover: b => { moverPeriodo(Number(b.dataset.n)); st.lim = 40; render(); },
+  rango: rangoForm,
+  'mas-items': () => { st.lim += 40; render(); },
+  'cobrar-lista': () => { st.tab = 'ventas'; st.ventasFiltro = 'cobrar'; st.lim = 40; render(); scrollTo(0, 0); },
+  'nueva-venta': () => saleForm(),
+  'nuevo-gasto': () => gastoForm(),
+  vf: b => { st.ventasFiltro = b.dataset.f; st.lim = 40; render(); },
   venta: b => { const v = find('ventas', b.dataset.id); if (v) v.pagado ? saleForm(v) : cobrar(v); },
   'venta-edit': b => saleForm(find('ventas', b.dataset.id)),
   'venta-para': b => saleForm({}, b.dataset.id),
@@ -511,10 +608,10 @@ const ACT = {
 };
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-tab]:not([data-act])');
-  if (t && t.closest('.tabs')) { st.tab = t.dataset.tab; render(); scrollTo(0, 0); return; }
+  if (t && t.closest('.tabs')) { st.tab = t.dataset.tab; st.lim = 40; render(); scrollTo(0, 0); return; }
   const b = e.target.closest('[data-act]'); if (b && ACT[b.dataset.act]) ACT[b.dataset.act](b, e);
 });
-$('#fab').addEventListener('click', () => ({ inicio: saleForm, ventas: saleForm, clientes: clientForm, gastos: gastoForm, productos: productForm }[st.tab]?.()));
+$('#fab').addEventListener('click', () => ({ ventas: saleForm, clientes: clientForm, gastos: gastoForm, productos: productForm }[st.tab]?.()));
 $('#sheet').addEventListener('click', e => { if (e.target === e.currentTarget) closeSheet(); });
 document.addEventListener('input', e => { if (e.target.id === 'q') { st.q = e.target.value; listClientes(); } });
 document.addEventListener('change', e => { if (e.target.id === 'imp' && e.target.files[0]) importar(e.target.files[0]); });
@@ -534,7 +631,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 /* ---------- arranque ---------- */
 (async () => {
-  st.month = today().slice(0, 7);
+  st.per.ref = today();
   try {
     db = await openDB();
     for (const t of TABLES) S[t] = await getAll(t);
@@ -542,14 +639,27 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
     if (!cfg.seeded) {
       const seed = SEED.filter(p => !find('productos', p.id)).map(p => ({ ...p, activo: true, updatedAt: 1, _dirty: 1 }));
       S.productos.push(...seed); await putMany('productos', seed);
-      cfg.seeded = true; saveCfg();
+      cfg.seeded = cfg.seed2 = true; saveCfg();
     }
+    if (!cfg.seed2) { // v1 traía productos de ejemplo: se quitan y queda Brownie clásico a $15
+      const upd = [];
+      ['p-untable', 'p-vaso', 'p-snackbar'].forEach(id => { const p = find('productos', id); if (p && !p.deleted) upd.push(Object.assign(p, { deleted: true, updatedAt: Date.now(), _dirty: 1 })); });
+      const b = find('productos', 'p-brownie');
+      if (b && !b.deleted) upd.push(Object.assign(b, { nombre: 'Brownie clásico', precio: 15, updatedAt: Date.now(), _dirty: 1 }));
+      if (upd.length) await putMany('productos', upd);
+      cfg.seed2 = true; saveCfg();
+    }
+    if (PER[cfg.per]) st.per.tipo = cfg.per;
     navigator.storage?.persist?.();
   } catch (e) {
     $('#view').innerHTML = `<div class="empty"><b>No se pudo abrir la base de datos</b>${esc(e.message || e)}</div>`; return;
   }
   render();
   sync(false);
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const habia = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (habia) toast('Hay una versión nueva de la app', 'Actualizar', () => location.reload()); });
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
 })();
 }
