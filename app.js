@@ -133,7 +133,7 @@ async function sync(manual) {
     cfg.since = data.now; cfg.lastSync = Date.now(); saveCfg();
     if (manual) toast('Todo respaldado en tu hoja');
   } catch (e) {
-    syncError = navigator.onLine ? (e.message || 'No se pudo conectar') : '';
+    syncError = !navigator.onLine ? '' : (e instanceof TypeError || /fetch|network|json/i.test(e.message || '')) ? 'Google no dejó conectar. Revisa que la implementación diga "Cualquier usuario" y que la dirección termine en /exec.' : (e.message || 'No se pudo conectar');
     if (manual) toast('No se pudo sincronizar: ' + syncError);
   } finally { syncing = false; render(); }
 }
